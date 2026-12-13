@@ -44,13 +44,16 @@ jobs:
           tag="codeanvil-build:${GITHUB_SHA}"
 
           echo "::group::Build (linux/amd64)"
-          docker build --platform linux/amd64 -f "${DOCKERFILE}" -t "${tag}" "${CONTEXT}" \
+          docker build --platform linux/amd64 -f "${DOCKERFILE}" -t "${tag}" --iidfile "${work}/iid" "${CONTEXT}" \
             || fail "O docker build falhou."
           echo "::endgroup::"
 
           echo "::group::Empacotar"
-          docker save "${tag}" | zstd -T0 -19 -q -o "${work}/image.tar.zst" \
+          # Exporta-se pelo id, sem etiquetas: o no do CodeAnvil recusa um tar com RepoTags ou nomes.
+          docker save "$(cat "${work}/iid")" | zstd -T0 -19 -q -o "${work}/image.tar.zst" \
             || fail "Nao consegui empacotar a imagem."
+          zstd -dcq "${work}/image.tar.zst" | tar -xOf - manifest.json | jq -e 'length == 1 and (.[0].RepoTags // []) == []' >/dev/null \
+            || fail "O arquivo da imagem leva etiquetas (RepoTags): o CodeAnvil recusa-o."
           sha="$(sha256sum "${work}/image.tar.zst" | cut -d' ' -f1)"
           echo "sha256: ${sha}  ($(du -h "${work}/image.tar.zst" | cut -f1))"
           echo "::endgroup::"
