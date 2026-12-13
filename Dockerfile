@@ -51,12 +51,21 @@ RUN mkdir -p storage/app/public storage/framework/cache/data storage/framework/s
  && rm -rf public/storage && ln -s /var/www/html/storage/app/public public/storage \
  && chown -R www-data:www-data storage bootstrap/cache
 
-# Prova que o Apache e o PHP respondem, sem tocar na base de dados: qualquer resposta abaixo de 500 serve (um 404 do Laravel conta).
-# O Laravel 10 nao tem /up; um 500, um 503 de manutencao ou nenhuma resposta tornam o contentor unhealthy.
+# Prova que o Apache, o PHP e o Laravel arrancaram com a configuracao do site, sem tocar na base de dados: so 2xx e 3xx passam (curl -f falha em 4xx e 5xx).
+# O Laravel 10 nao tem /up e um 404 do framework nao prova nada, por isso a sonda e um ficheiro PHP proprio em public/ (o Apache serve-o sem passar pelo router):
+# arranca a aplicacao e responde 500 se a APP_KEY nao chegou (segredos por montar). Um 404, um 500, um 503 de manutencao ou nenhuma resposta tornam o contentor unhealthy.
+COPY --chmod=0644 <<'PHPPROBE' /var/www/html/public/codeanvil-healthcheck.php
+<?php
+require __DIR__ . '/../vendor/autoload.php';
+$app = require __DIR__ . '/../bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$key = config('app.key');
+http_response_code(is_string($key) && $key !== '' ? 200 : 500);
+echo is_string($key) && $key !== '' ? 'ok' : 'app key em falta';
+PHPPROBE
 COPY --chmod=0755 <<'PROBE' /usr/local/bin/codeanvil-healthcheck
 #!/bin/sh
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:8080/codeanvil-healthcheck || true)
-[ "${code:-0}" -ge 100 ] && [ "${code:-0}" -lt 500 ]
+exec curl -fsS -o /dev/null --max-time 4 http://127.0.0.1:8080/codeanvil-healthcheck.php
 PROBE
 HEALTHCHECK --interval=10s --timeout=6s --start-period=30s --retries=3 CMD ["/usr/local/bin/codeanvil-healthcheck"]
 
